@@ -197,10 +197,7 @@ impl CoinbaseClient {
         resource: &str,
         budget: &mut BudgetScope<'_>,
     ) -> Result<PageResponse, Error> {
-        let url = format!(
-            "https://api.exchange.coinbase.com/products/{}/{resource}",
-            product.id()
-        );
+        let url = format!("{}/products/{}/{resource}", self.0.endpoint(), product.id());
         self.fetch_public(&url, budget, Duration::from_secs(5))
     }
 
@@ -234,7 +231,8 @@ impl CoinbaseClient {
             return Err(Error::InvalidCoinbaseRequest);
         }
         let url = format!(
-            "https://api.exchange.coinbase.com/products/{}/candles?granularity={}&start={}&end={}",
+            "{}/products/{}/candles?granularity={}&start={}&end={}",
+            self.0.endpoint(),
             request.product.id(),
             request.granularity,
             iso8601(window.start),
