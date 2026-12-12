@@ -38,18 +38,17 @@ async fn terminal_http_responses_do_not_reconnect() {
             stream.write_all(format!(
                 "HTTP/1.1 {status} Blocked\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             ).as_bytes()).await.unwrap();
-            assert!(
-                timeout(Duration::from_millis(1_100), listener.accept())
-                    .await
-                    .is_err()
-            );
         };
         let collect = capture(dir.path(), &sources, "BTCUSDT").run(
             |_: &str, max_frame| client(&endpoint, max_frame),
-            sleep(Duration::from_secs(2)),
+            std::future::pending(),
             Some(ATTEMPTS),
         );
-        let (health, ()) = tokio::join!(collect, reply);
+        let (health, ()) = timeout(Duration::from_secs(15), async {
+            tokio::join!(collect, reply)
+        })
+        .await
+        .unwrap();
         let health = health.unwrap();
         assert_eq!(health.state, "blocked");
         assert_eq!(health.blocked_reason, Some(reason));

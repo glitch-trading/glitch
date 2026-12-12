@@ -1,0 +1,80 @@
+{
+  "issue": 813,
+  "archive": {
+    "collection": "data/futures/um/monthly/klines",
+    "interval": "5m",
+    "start_utc_inclusive": "2025-01-01T00:00:00+00:00",
+    "end_utc_exclusive": "2025-03-01T00:00:00+00:00",
+    "zip_sha256": {
+      "BTCUSDT-5m-2025-01.zip": "0c99422d64fa3cc58564cf77969fc5a96d6f44783c79ecfcf94b103753bf7570",
+      "BTCUSDT-5m-2025-02.zip": "fdd6fb92b75bae5c02dd583b5be44ca6673d1807ce4b0c08160d3c5cf7677a46",
+      "ETHUSDT-5m-2025-01.zip": "eca9862b43bf3acaf341334d1b2297f800e62ba083ebdd063fc3e01d1c3416cf",
+      "ETHUSDT-5m-2025-02.zip": "fd6d5b1919b937798227d73f96ee87c33f0181dd279df4652f2c626344ced507",
+      "SOLUSDT-5m-2025-01.zip": "5e746585b0da377582ab9fd3d9926c00dd6bf9708e4ff0963ac69a467fc3ad01",
+      "SOLUSDT-5m-2025-02.zip": "949401dc2bb45a2129724f76980ac7bf1b727dbd99c11ba2a00dbe5dd1e2d5d7",
+      "XRPUSDT-5m-2025-01.zip": "2ef9a36345dc39f866342ac38d0a5ccf1ca5abc4bf9832b01ca7da6d7713c134",
+      "XRPUSDT-5m-2025-02.zip": "be6168df3f10489a7fa4f5a027852a2143116a66e581ff78c800c9c93d65f0ab"
+    }
+  },
+  "method": {
+    "window": "Nonoverlapping chronological windows of aligned close-to-close returns",
+    "null": "Evaluate both joint orientations (+1, -1) of each window against zero scores",
+    "benchmark": "The CLI requires a benchmark label. The numeric benchmark here is zero return.",
+    "rejection": "At least one rejected trial per panel under the global sign-symmetric null",
+    "panel_indices": "Zero-based chronological window index times two, plus one for the negative orientation",
+    "limits": "Orientation pairs share a path and neighboring windows may be dependent. Rates describe this archive and null construction. They do not measure forecast skill or trading performance."
+  },
+  "plan": {
+    "trial_ids": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT",
+      "XRPUSDT"
+    ],
+    "score_unit": "signed close-to-close return rounded to nearest ppm",
+    "benchmark": "even_probability",
+    "cscv_blocks": 4,
+    "expected_block_length": 8,
+    "draws": 199,
+    "seed": 70,
+    "alpha_ppm": 50000,
+    "fdr_ppm": 50000
+  },
+  "periods_per_window": 128,
+  "discarded_tail_periods": 95,
+  "windows": 132,
+  "panels": 264,
+  "results": {
+    "bh": {
+      "rejections": 8,
+      "rejection_rate_percent": 3.03,
+      "rejected_panel_indices": [
+        2,
+        77,
+        117,
+        136,
+        162,
+        174,
+        187,
+        198
+      ]
+    },
+    "stepdown": {
+      "rejections": 11,
+      "rejection_rate_percent": 4.17,
+      "rejected_panel_indices": [
+        2,
+        10,
+        46,
+        60,
+        110,
+        117,
+        136,
+        143,
+        174,
+        187,
+        262
+      ]
+    }
+  }
+}
