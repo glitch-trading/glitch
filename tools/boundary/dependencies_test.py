@@ -80,7 +80,8 @@ def violations(metadata: Metadata) -> list[str]:
     return sorted(failures)
 
 
-def test_workspace_execution_dependency_boundary() -> None:
+@pytest.fixture(scope="module")
+def workspace_metadata() -> Metadata:
     result = subprocess.run(
         ["cargo", "metadata", "--locked", "--offline", "--all-features", "--format-version", "1"],
         cwd=ROOT,
@@ -89,7 +90,15 @@ def test_workspace_execution_dependency_boundary() -> None:
         text=True,
     )
     metadata: Metadata = json.loads(result.stdout)
-    assert violations(metadata) == []
+    return metadata
+
+
+def test_workspace_execution_dependency_boundary(workspace_metadata: Metadata) -> None:
+    assert violations(workspace_metadata) == []
+
+
+def test_parity_stays_out_of_the_binding_workspace(workspace_metadata: Metadata) -> None:
+    assert "glitch-parity" not in {package["name"] for package in workspace_metadata["packages"]}
 
 
 @pytest.mark.parametrize(

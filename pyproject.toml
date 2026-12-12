@@ -15,7 +15,7 @@ python_files = ["*_test.py"]
 addopts = "-ra --strict-markers"
 
 [tool.ruff]
-extend-exclude = [".claude/worktrees", "tools/spikes/bindings", "tools/spikes/decimal"]
+extend-exclude = [".claude/worktrees"]
 line-length = 120
 target-version = "py312"
 
