@@ -1,9 +1,18 @@
 verify: verify-py verify-rs parity-verify verify-binding-wheel
 
 verify-py:
+    #!/usr/bin/env bash
+    set -euo pipefail
     uv sync --locked
-    uv run ruff format --check .
-    uv run ruff check .
+    git ls-files -z --cached --others --exclude-standard -- '*.py' '*.pyi' '*.ipynb' ':(glob)**/pyproject.toml' | (
+        files=()
+        while IFS= read -r -d '' path; do
+            if [[ -f "$path" ]]; then files+=("$path"); fi
+        done
+        if [[ -z "${files[0]-}" ]]; then exit 0; fi
+        uv run --locked ruff format --check --force-exclude -- "${files[@]}"
+        uv run --locked ruff check --force-exclude -- "${files[@]}"
+    )
     uv run mypy
     uv run pytest
 
