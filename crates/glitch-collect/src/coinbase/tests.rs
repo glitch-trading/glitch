@@ -134,3 +134,86 @@ fn terminal_status_and_window_bounds() -> Result<(), Error> {
     assert_eq!(iso8601(1_767_225_600), "2026-01-01T00:00:00Z");
     Ok(())
 }
+
+#[test]
+fn sends_required_header_on_second_candle_page() -> Result<(), Error> {
+    use crate::{RequestBudget, pacing::Pacer};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (stream, _) = listener.accept()?;
+        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+        let mut reader = BufReader::new(stream);
+        for (start, end, query, require_agent) in [
+            (
+                1_767_585_600,
+                1_768_665_600,
+                "start=2026-01-05T04:00:00Z&end=2026-01-17T15:59:59Z",
+                false,
+            ),
+            (
+                1_767_225_600,
+                1_767_585_600,
+                "start=2026-01-01T00:00:00Z&end=2026-01-05T03:59:59Z",
+                true,
+            ),
+        ] {
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            assert_eq!(
+                line,
+                format!("GET /products/BTC-USD/candles?granularity=3600&{query} HTTP/1.1\r\n")
+            );
+            let mut has_agent = false;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line)?, 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    has_agent |=
+                        name.eq_ignore_ascii_case("user-agent") && !value.trim().is_empty();
+                }
+            }
+
+            let (status, body) = if require_agent && !has_agent {
+                (
+                    "400 Bad Request",
+                    r#"{"message":"User-Agent header is required."}"#.to_owned(),
+                )
+            } else {
+                let candles: Vec<_> = (start..end)
+                    .step_by(3600)
+                    .map(|timestamp| [timestamp, 100, 103, 101, 102, 1])
+                    .collect();
+                ("200 OK", serde_json::to_string(&candles)?)
+            };
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )?;
+        }
+        Ok(())
+    });
+    let mut client = CoinbaseClient(PublicClient::coinbase_at(
+        endpoint,
+        Pacer::at(dir.path().join("pace")),
+    )?);
+    let request = Backfill::new(Product::Btc, 3600, 1_767_225_600, 1_768_665_600)?;
+    let mut budget = RequestBudget::new(2)?;
+    let result = client.backfill(dir.path(), request, &mut budget.scope());
+    server
+        .join()
+        .map_err(|_| std::io::Error::other("fixture thread failed"))??;
+    let summary = result?;
+    assert_eq!(summary.fetched_windows, 2);
+    assert_eq!(summary.candles, 400);
+    assert_eq!(budget.requests(), 2);
+    Ok(())
+}

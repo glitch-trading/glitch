@@ -1,7 +1,7 @@
 use crate::pacing::Pacer;
 use crate::wire::decode;
 use crate::{BudgetScope, Error, InfoRequest};
-use reqwest::blocking::{Client, RequestBuilder, Response};
+use reqwest::blocking::{Client, ClientBuilder, RequestBuilder, Response};
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use serde_json::Value;
 use std::io::Read;
@@ -75,7 +75,11 @@ impl PublicClient {
     }
 
     fn with_endpoint(endpoint: String, pacer: Pacer) -> Result<Self, Error> {
-        let http = Client::builder()
+        Self::with_builder(endpoint, pacer, Client::builder())
+    }
+
+    fn with_builder(endpoint: String, pacer: Pacer, builder: ClientBuilder) -> Result<Self, Error> {
+        let http = builder
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
@@ -161,7 +165,18 @@ impl PublicClient {
     }
 
     pub(crate) fn coinbase() -> Result<Self, Error> {
-        Self::with_endpoint(String::new(), Pacer::coinbase()?)
+        Self::coinbase_at(
+            "https://api.exchange.coinbase.com".into(),
+            Pacer::coinbase()?,
+        )
+    }
+
+    pub(crate) fn coinbase_at(endpoint: String, pacer: Pacer) -> Result<Self, Error> {
+        Self::with_builder(
+            endpoint,
+            pacer,
+            Client::builder().user_agent("glitch-collect"),
+        )
     }
 
     pub(crate) fn halt_geographic(&mut self) {
