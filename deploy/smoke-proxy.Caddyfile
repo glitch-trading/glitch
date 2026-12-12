@@ -1,16 +1,20 @@
 {
 	admin off
-	auto_https off
+	auto_https disable_redirects
 }
 
-http://glitch.test:8080 {
+http://glitch.test:8080, https://glitch.test {
+	tls internal
 	reverse_proxy glitch-feeds:8080 {
+		header_up Host glitch.test
 		header_up X-Glitch-Proxy-Token {$SMOKE_FEEDS_TOKEN}
 	}
 }
 
-http://lab.test:8080 {
+http://lab.test:8080, https://lab.test {
+	tls internal
 	reverse_proxy glitch-lab:8080 {
+		header_up Host lab.test
 		header_up X-Glitch-Proxy-Token {$SMOKE_LAB_TOKEN}
 	}
 }

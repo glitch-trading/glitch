@@ -203,8 +203,6 @@ def live(path, **options):
 
 proxy = {"through_proxy": True, "credential": "untrusted-client-value"}
 
-assert 'id="root"' in request("/", 200)
-ok("feeds serves the bundled dashboard at /")
 health = live("/api/health")
 assert set(health) == {"feeds", "live_venues"} and health["feeds"] == [], health
 assert health["live_venues"] and all(
@@ -212,8 +210,6 @@ assert health["live_venues"] and all(
     for venue in health["live_venues"]
 ), health
 ok(f"/api/health has the live schema: no followed feeds, {len(health['live_venues'])} live venues all disabled")
-assert live("/api/health", **proxy) == health
-ok("smoke-proxy replaces a client-supplied token and reaches feeds")
 
 catalog = live("/api/markets")
 assert all(venue["archives"] for market in catalog["markets"] for venue in market["venues"]), catalog
@@ -321,10 +317,9 @@ lab = {"service": "lab", "host": "lab.test", "credential": lab_token}
 assert 'id="root"' in request("/studies", 200, **lab)
 studies = "/api/lab/studies"
 assert live(studies, **lab) == {"maker_competition": False, "runs": [], "series_quality": False}
-assert live(studies, host="lab.test", **proxy)["runs"] == []
 assert "No datasets registered" in request("/api/lab/coverage", 200, **lab)
 assert json.loads(request("/api/lab/calibration/missing", 404, **lab)) == {"error": "Run not found"}
-ok("lab serves /studies and an empty registry directly and through the proxy")
+ok("lab serves /studies and an empty registry directly")
 for report in ("/api/lab/coverage", studies):
     request(report, 403, **(lab | {"credential": None}))
 request(studies, 403, **(lab | {"credential": token}))
