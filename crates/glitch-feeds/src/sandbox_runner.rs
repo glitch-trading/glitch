@@ -25,10 +25,13 @@ struct Report {
 
 impl Runner for SandboxRunner {
     fn run(&self, work: Work<'_>) -> Outcome {
+        let spot = work.archive.spot;
         match self.run_trial(work) {
             Ok(report) => Outcome {
                 data_sha256: report.data_sha256,
-                log: if report.result.is_some() {
+                log: if report.result.is_some() && spot {
+                    "Native hourly paper replay used synced spot prices without perpetual funding. No mismatch at sampled cutoffs.".into()
+                } else if report.result.is_some() {
                     "Native hourly paper replay completed. No mismatch at sampled cutoffs.".into()
                 } else {
                     String::new()

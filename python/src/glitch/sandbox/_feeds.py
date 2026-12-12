@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
@@ -14,15 +15,53 @@ MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 MAX_RESULT_BYTES = 512 * 1024
 
 
-def _load(root: Path, archive: dict[str, Any], start: int, end: int) -> tuple[list[Bar], list[Funding]]:
-    root = root.resolve(strict=True)
-    path = (root / archive["path"]).resolve(strict=True)
+DAY_MS = 24 * HOUR_MS
+
+
+def _read_archive(root: Path, path: Path) -> bytes:
+    path = (root / path).resolve(strict=True)
     if not path.is_relative_to(root) or not path.is_file():
         raise SandboxError("Hourly archive must be a regular file inside the archive root")
     with path.open("rb") as stream:
         raw = stream.read(MAX_ARCHIVE_BYTES + 1)
     if len(raw) > MAX_ARCHIVE_BYTES:
         raise SandboxError("Hourly archive exceeds the input size limit")
+    return raw
+
+
+def _spot_bars(root: Path, directory: Path, instrument: str, start: int, end: int) -> list[Bar]:
+    bars: list[Bar] = []
+    for day in range(start - start % DAY_MS, end, DAY_MS):
+        date = datetime.fromtimestamp(day // 1000, UTC).date()
+        stem = f"{instrument}-1h-{date}"
+        metadata = json.loads(_read_archive(root, directory / f"{stem}.provenance.json"))
+        if (
+            metadata["schema_version"] != 1
+            or metadata["symbol"] != instrument
+            or metadata["interval"] != "1h"
+            or metadata["start_utc_ms"] != day
+            or metadata["end_utc_ms"] != day + DAY_MS
+            or metadata.get("market") is not None
+            or metadata["source_kind"] not in ("archive", "rest")
+        ):
+            raise SandboxError("Synced spot archive identity mismatch")
+        if sha256(_read_archive(root, directory / f"{stem}.json")).hexdigest() != metadata["archive_sha256"]:
+            raise SandboxError("Synced spot archive checksum mismatch")
+        rows = metadata["candles"]
+        if len(rows) != 24:
+            raise SandboxError("Synced spot archive must contain 24 hourly candles")
+        bars.extend(_bars(rows, max(start, day), min(end, day + DAY_MS), "open_utc_ms", "available_utc_ms"))
+    return bars
+
+
+def _load(root: Path, archive: dict[str, Any], start: int, end: int) -> tuple[list[Bar], list[Funding]]:
+    if end - start < 2 * HOUR_MS:
+        raise SandboxError("Hourly archive requires at least two hours")
+    root = root.resolve(strict=True)
+    path = Path(archive["path"])
+    if archive.get("spot", False):
+        return _spot_bars(root, path, archive["instrument"], start, end), []
+    raw = _read_archive(root, path)
     dataset = json.loads(raw)
     if (
         dataset["schema_version"] != 1
@@ -32,20 +71,7 @@ def _load(root: Path, archive: dict[str, Any], start: int, end: int) -> tuple[li
         or dataset["coin"] != archive["instrument"]
     ):
         raise SandboxError("Hourly archive identity mismatch")
-    bars: list[Bar] = []
-    expected = start
-    for row in dataset["candles"]:
-        t = row["start_ms"]
-        if start <= t < end:
-            if type(t) is not int or t != expected or row["end_ms"] != t + HOUR_MS:
-                raise SandboxError("Hourly archive has a gap, duplicate or invalid candle bounds")
-            prices = (row["open"], row["high"], row["low"], row["close"])
-            if any(not isinstance(price, str) or len(price) > 80 for price in prices):
-                raise SandboxError("Hourly archive has invalid decimal prices")
-            bars.append((t, *prices))
-            expected += HOUR_MS
-    if expected != end or len(bars) < 2:
-        raise SandboxError("Hourly archive does not cover the requested range of at least two hours")
+    bars = _bars(dataset["candles"], start, end, "start_ms", "end_ms")
     funding: list[Funding] = []
     for row in dataset["funding"]:
         t = row["time_ms"]
@@ -57,6 +83,24 @@ def _load(root: Path, archive: dict[str, Any], start: int, end: int) -> tuple[li
     if [t // HOUR_MS for t, _ in funding] != list(range(start // HOUR_MS, end // HOUR_MS)):
         raise SandboxError("Hourly archive requires one funding observation per requested hour")
     return bars, funding
+
+
+def _bars(rows: list[dict[str, Any]], start: int, end: int, start_key: str, end_key: str) -> list[Bar]:
+    bars: list[Bar] = []
+    expected = start
+    for row in rows:
+        t = row[start_key]
+        if start <= t < end:
+            if type(t) is not int or t != expected or row[end_key] != t + HOUR_MS:
+                raise SandboxError("Hourly archive has a gap, duplicate or invalid candle bounds")
+            prices = (row["open"], row["high"], row["low"], row["close"])
+            if any(not isinstance(price, str) or len(price) > 80 for price in prices):
+                raise SandboxError("Hourly archive has invalid decimal prices")
+            bars.append((t, *prices))
+            expected += HOUR_MS
+    if expected != end:
+        raise SandboxError("Hourly archive does not cover the requested range")
+    return bars
 
 
 def _metrics(bars: list[Bar], replay: dict[str, Any]) -> dict[str, Any]:

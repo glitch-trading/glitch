@@ -1,21 +1,74 @@
 use serde::Serialize;
 use serde_json::json;
 
-use super::{Archive, HOUR_MS};
+use super::{Archive, HOUR_MS, Request};
 use crate::{
     Result,
-    coverage::{AssetClass, Feed},
+    coverage::{AssetClass, Feed, FetcherName},
     freshness::MINUTE_MS,
     http::{Api, Response},
 };
 
 const HOUR: i64 = 60;
 const DEFAULT_HOURS: i64 = 48;
-pub(super) fn select(feed: &Feed) -> Option<Archive> {
-    Some(Archive {
-        path: feed.hourly_backtest_archive()?.to_owned(),
+fn archive(feed: &Feed) -> Result<Option<Archive>> {
+    let spot =
+        feed.interval_minutes == HOUR && matches!(feed.fetcher, Some(FetcherName::BinanceKlines));
+    let path = if spot {
+        let (_, directory) =
+            crate::binance::declaration(FetcherName::BinanceKlines, &feed.instrument, HOUR)?;
+        std::path::Path::new(directory).join(&feed.id)
+    } else if let Some(path) = feed.hourly_backtest_archive() {
+        path.to_owned()
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(Archive {
+        path,
         instrument: feed.instrument.clone(),
-    })
+        spot,
+    }))
+}
+
+pub(super) fn select(api: &Api, request: &Request) -> Result<Option<Archive>> {
+    let id = &request.feed_id;
+    if api
+        .queue
+        .dataset_catalog()?
+        .get(id)
+        .is_some_and(|entry| entry.hidden)
+    {
+        return Ok(None);
+    }
+    let users = api.queue.user_feeds()?;
+    let Some(feed) = api.registry.0.get(id).or_else(|| {
+        users
+            .iter()
+            .map(|user| &user.feed)
+            .find(|feed| &feed.id == id)
+    }) else {
+        return Ok(None);
+    };
+    let Some(archive) = archive(feed)? else {
+        return Ok(None);
+    };
+    if archive.spot
+        && !spot_ranges(api, id)?.iter().any(|&(start, end)| {
+            start <= request.start / MINUTE_MS && request.end / MINUTE_MS <= end
+        })
+    {
+        return Ok(None);
+    }
+    Ok(Some(archive))
+}
+
+fn spot_ranges(api: &Api, id: &str) -> Result<Vec<(i64, i64)>> {
+    Ok(ranges(
+        api.queue
+            .windows(id)?
+            .into_iter()
+            .map(|window| (window.start, window.end)),
+    ))
 }
 
 fn ranges(spans: impl IntoIterator<Item = (i64, i64)>) -> Vec<(i64, i64)> {
@@ -48,19 +101,32 @@ struct CatalogEntry<'a> {
 pub(crate) fn catalog(api: &Api) -> Result<Response> {
     let mut archives = Vec::new();
     let catalog = api.queue.dataset_catalog()?;
-    for feed in api.registry.0.values() {
-        if catalog.get(&feed.id).is_some_and(|entry| entry.hidden) || select(feed).is_none() {
+    let users = api.queue.user_feeds()?;
+    for feed in api
+        .registry
+        .0
+        .values()
+        .chain(users.iter().map(|user| &user.feed))
+    {
+        if catalog.get(&feed.id).is_some_and(|entry| entry.hidden) {
             continue;
         }
-        let Ok(evidence) = feed.read(&api.root) else {
+        let Some(archive) = archive(feed)? else {
             continue;
         };
-        let coverage = ranges(
-            evidence
-                .buckets
-                .into_iter()
-                .map(|minute| (minute, minute + HOUR)),
-        );
+        let coverage = if archive.spot {
+            spot_ranges(api, &feed.id)?
+        } else {
+            let Ok(evidence) = feed.read(&api.root) else {
+                continue;
+            };
+            ranges(
+                evidence
+                    .buckets
+                    .into_iter()
+                    .map(|minute| (minute, minute + HOUR)),
+            )
+        };
         let Some(&(start, end)) = coverage
             .iter()
             .rev()
