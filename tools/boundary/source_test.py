@@ -89,7 +89,7 @@ def test_lab_console_dependency_boundary() -> None:
     allowed = set(
         """
         glitch-py glitch-lab glitch-num glitch-canon glitch-store
-        glitch-polymarket glitch-stats glitch-engine glitch-data glitch-web glitch-worker
+        glitch-polymarket glitch-stats glitch-engine glitch-data glitch-web glitch-worker glitch-risk
         adler2 autocfg base64 bigdecimal bitflags block-buffer cc cfg-if const-oid cpufeatures crypto-common
         crc32fast dec decnumber-sys digest errno fallible-iterator fallible-streaming-iterator fastrand
         find-msvc-tools flate2 getrandom heck hex hybrid-array itoa libc libsqlite3-sys

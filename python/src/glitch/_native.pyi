@@ -38,5 +38,6 @@ def replay_hourly(
     slippage_bps: str,
     credit_funding: bool,
     statistics: bool = False,
+    paper_models_json: str | None = None,
 ) -> str: ...
 def pit_indices(times: list[tuple[int, int | None, int]], decision_ms: int, stream: str, cutoff: int) -> list[int]: ...

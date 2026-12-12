@@ -1,4 +1,5 @@
 use glitch_num::{Dec, NumError, RoundingMode};
+pub use glitch_risk::paper::{ImpactModel, VolatilityTarget};
 
 const HOUR: u64 = 3_600_000;
 const SCALE: i32 = -24;
@@ -7,6 +8,21 @@ mod adapter;
 pub use adapter::{CandleEngine, CandleFeed, CandlePipeline};
 
 pub const ENGINE_ID: &str = "hourly-paper-v1";
+pub const MODELED_ENGINE_ID: &str = "hourly-paper-v2";
+const HOURS_PER_YEAR: u32 = 365 * 24;
+
+#[derive(Debug)]
+pub struct VolatilitySizing {
+    pub target: VolatilityTarget,
+    pub seed_variance: Dec,
+    pub annual_excess_return: Dec,
+}
+
+#[derive(Debug, Default)]
+pub struct PaperModels {
+    pub volatility_target: Option<VolatilitySizing>,
+    pub impact: Option<ImpactModel>,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Bar {
@@ -41,11 +57,13 @@ pub struct Fill {
     pub quantity: Dec,
     pub price: Dec,
     pub fee: Dec,
+    pub impact_cost: Dec,
     pub reduce_only: bool,
 }
 
 #[derive(Debug)]
 pub struct Replay {
+    pub engine_id: &'static str,
     pub equity: Vec<Dec>,
     pub fills: Vec<Fill>,
     pub funding_paid: Dec,
@@ -82,6 +100,7 @@ struct Account {
     one: Dec,
     fee: Dec,
     slip: Dec,
+    impact: Option<ImpactModel>,
 }
 
 fn product(left: Dec, right: Dec) -> Result<Dec, NumError> {
@@ -96,6 +115,12 @@ impl Account {
             self.one.checked_sub(&self.slip)?
         };
         product(mark, factor)
+    }
+
+    fn impact_cost(&self, notional: Dec) -> Result<Dec, NumError> {
+        self.impact
+            .as_ref()
+            .map_or(Ok(self.zero), |model| model.cost(notional))
     }
 
     fn pnl(&self, position: &Position, mark: Dec) -> Result<Dec, NumError> {
@@ -158,9 +183,15 @@ impl Account {
         if let Some(position) = self.position.take() {
             let direction = -position.direction;
             let price = self.price(bar.open, direction)?;
-            let fee = product(product(position.quantity, price)?, self.fee)?;
+            let notional = product(position.quantity, price)?;
+            let fee = product(notional, self.fee)?;
+            let impact_cost = self.impact_cost(notional)?;
             let pnl = self.pnl(&position, price)?;
-            self.cash = self.cash.checked_add(&pnl)?.checked_sub(&fee)?;
+            self.cash = self
+                .cash
+                .checked_add(&pnl)?
+                .checked_sub(&fee)?
+                .checked_sub(&impact_cost)?;
             self.equity(bar.open)?;
             result
                 .closed_pnl
@@ -171,6 +202,7 @@ impl Account {
                 quantity: position.quantity,
                 price,
                 fee,
+                impact_cost,
                 reduce_only: true,
             };
             record(Execution::Fill(&fill, pnl));
@@ -199,8 +231,9 @@ impl Account {
             return Ok(());
         }
         let fee = product(notional, self.fee)?;
+        let impact_cost = self.impact_cost(notional)?;
         let cash_before_entry = self.cash;
-        self.cash = self.cash.checked_sub(&fee)?;
+        self.cash = self.cash.checked_sub(&fee)?.checked_sub(&impact_cost)?;
         self.position = Some(Position {
             direction: desired,
             quantity,
@@ -214,6 +247,7 @@ impl Account {
             quantity,
             price,
             fee,
+            impact_cost,
             reduce_only: false,
         };
         record(Execution::Fill(&fill, self.zero));
@@ -282,7 +316,17 @@ pub fn simulate(
     signals: &[i8],
     config: Config,
 ) -> Result<Replay, Error> {
-    simulate_recorded(bars, funding, signals, config, |_| {})
+    simulate_with_models(bars, funding, signals, config, PaperModels::default())
+}
+
+pub fn simulate_with_models(
+    bars: &[Bar],
+    funding: &[Funding],
+    signals: &[i8],
+    config: Config,
+    models: PaperModels,
+) -> Result<Replay, Error> {
+    simulate_recorded(bars, funding, signals, config, models, |_| {})
 }
 
 fn simulate_recorded(
@@ -290,11 +334,17 @@ fn simulate_recorded(
     funding: &[Funding],
     signals: &[i8],
     config: Config,
+    models: PaperModels,
     mut record: impl FnMut(Execution<'_>),
 ) -> Result<Replay, Error> {
     let zero = Dec::parse("0")?;
     let one = Dec::parse("1")?;
     let bps = Dec::parse("10000")?;
+    let engine_id = if models.volatility_target.is_some() || models.impact.is_some() {
+        MODELED_ENGINE_ID
+    } else {
+        ENGINE_ID
+    };
     let mut account = Account {
         cash: config.initial_cash,
         position: None,
@@ -302,9 +352,17 @@ fn simulate_recorded(
         one,
         fee: config.fee_bps.div_round(&bps, SCALE, ROUND)?,
         slip: config.slippage_bps.div_round(&bps, SCALE, ROUND)?,
+        impact: models.impact,
     };
     validate(bars, funding, signals, config, &account, bps)?;
+    let sizing = models.volatility_target;
+    let mut variance = sizing.as_ref().map_or(zero, |model| model.seed_variance);
+    if sizing.is_some() && variance.compare(&zero).is_le() {
+        return Err(Error::InvalidInput);
+    }
+    let mut prior_close: Option<Dec> = None;
     let mut result = Replay {
+        engine_id,
         equity: vec![config.initial_cash],
         fills: Vec::new(),
         funding_paid: zero,
@@ -330,7 +388,21 @@ fn simulate_recorded(
             0
         };
         if desired != previous {
-            account.transition(bar, desired, config, &mut result, &mut record)?;
+            let mut entry_config = config;
+            if let Some(model) = &sizing
+                && desired != 0
+            {
+                let weight = model.target.weight(
+                    variance,
+                    &[],
+                    HOURS_PER_YEAR,
+                    model.annual_excess_return,
+                )?;
+                if weight.compare(&entry_config.exposure).is_lt() {
+                    entry_config.exposure = weight;
+                }
+            }
+            account.transition(bar, desired, entry_config, &mut result, &mut record)?;
         }
         previous = desired;
         prior_signal = *signal;
@@ -345,6 +417,18 @@ fn simulate_recorded(
         }
         account.check_extreme(bar)?;
         result.equity.push(account.equity(bar.close)?);
+        if let Some(model) = &sizing
+            && bars.peek().is_some()
+        {
+            if let Some(close) = prior_close {
+                let sample = bar
+                    .close
+                    .checked_sub(&close)?
+                    .div_round(&close, SCALE, ROUND)?;
+                variance = model.target.period_variance(variance, &[sample])?;
+            }
+            prior_close = Some(bar.close);
+        }
     }
     Ok(result)
 }

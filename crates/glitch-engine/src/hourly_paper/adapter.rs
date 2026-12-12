@@ -1,6 +1,6 @@
 use glitch_num::Dec;
 
-use super::{Bar, Config, Error, Execution, Funding, HOUR, simulate_recorded};
+use super::{Bar, Config, Error, Execution, Funding, HOUR, PaperModels, simulate_recorded};
 use crate::contract::{
     CANDLE_PERP_V1, Depth, Engine, EngineError, EngineSpec, EquityPoint, Event, EventTime, Fill,
     FillSource, FundingEvent, FundingPolicy, Liquidity, PitFeed, RunLedger, Side, TerminalPolicy,
@@ -91,6 +91,7 @@ impl Engine for CandleEngine {
             &feed.funding,
             &pipeline.signals,
             config,
+            PaperModels::default(),
             |execution| {
                 let instrument = feed.instrument.clone();
                 let regime_tag = spec.costs.regime_tag.clone();

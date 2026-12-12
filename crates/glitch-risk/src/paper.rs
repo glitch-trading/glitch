@@ -99,14 +99,8 @@ impl ImpactModel {
         planned_notional: Dec,
         max_impact: Dec,
     ) -> Result<ImpactEstimate, NumError> {
-        if planned_notional.compare(&Dec::parse("0")?).is_lt() {
-            return Err(NumError::InvalidFinancialValue);
-        }
         positive(max_impact)?;
-        let ratio = planned_notional.div_round(&self.daily_volume, QUANTUM, UP)?;
-        let impact_rate = self
-            .coefficient
-            .mul_round(&ratio.sqrt_ceil(QUANTUM)?, QUANTUM, UP)?;
+        let impact_rate = self.rate(planned_notional)?;
         let impact_cost = planned_notional.mul_round(&impact_rate, QUANTUM, UP)?;
 
         let root_limit =
@@ -121,6 +115,19 @@ impl ImpactModel {
             impact_cost,
             capacity,
         })
+    }
+
+    pub fn cost(&self, notional: Dec) -> Result<Dec, NumError> {
+        notional.mul_round(&self.rate(notional)?, QUANTUM, UP)
+    }
+
+    fn rate(&self, planned_notional: Dec) -> Result<Dec, NumError> {
+        if planned_notional.compare(&Dec::parse("0")?).is_lt() {
+            return Err(NumError::InvalidFinancialValue);
+        }
+        let ratio = planned_notional.div_round(&self.daily_volume, QUANTUM, UP)?;
+        self.coefficient
+            .mul_round(&ratio.sqrt_ceil(QUANTUM)?, QUANTUM, UP)
     }
 }
 

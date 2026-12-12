@@ -12,7 +12,7 @@ from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from typing import TypedDict, Unpack
+from typing import NotRequired, TypedDict, Unpack
 
 from glitch.engine import replay_hourly
 
@@ -51,6 +51,7 @@ class ReplayConfig(TypedDict):
     fee_bps: str
     slippage_bps: str
     credit_funding: bool
+    paper_models_json: NotRequired[str]
 
 
 def _check_deadline(cancel: Event, deadline: float) -> None:

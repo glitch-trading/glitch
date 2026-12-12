@@ -1,12 +1,16 @@
-use glitch_engine::hourly_paper::{Bar, Config, ENGINE_ID, Funding, Replay, simulate};
+use glitch_engine::hourly_paper::{
+    Bar, Config, Funding, ImpactModel, MODELED_ENGINE_ID, PaperModels, Replay, VolatilitySizing,
+    VolatilityTarget, simulate_with_models,
+};
 use glitch_num::{Dec, NumError, RoundingMode};
 use pyo3::{exceptions::PyValueError, prelude::*};
+use serde::Deserialize;
 use serde_json::json;
 
 type BarRow = (u64, String, String, String, String);
 
 #[pyfunction]
-#[pyo3(signature = (bars, funding, signals, *, initial_cash, exposure, min_notional, size_decimals, fee_bps, slippage_bps, credit_funding, statistics=false))]
+#[pyo3(signature = (bars, funding, signals, *, initial_cash, exposure, min_notional, size_decimals, fee_bps, slippage_bps, credit_funding, statistics=false, paper_models_json=None))]
 #[expect(
     clippy::too_many_arguments,
     reason = "each replay assumption is an explicit keyword"
@@ -24,6 +28,7 @@ pub(crate) fn replay_hourly(
     slippage_bps: &str,
     credit_funding: bool,
     statistics: bool,
+    paper_models_json: Option<&str>,
 ) -> PyResult<String> {
     let bars = bars
         .into_iter()
@@ -55,25 +60,33 @@ pub(crate) fn replay_hourly(
         slippage_bps: decimal(slippage_bps)?,
         credit_funding,
     };
+    let models = paper_models_json.map_or_else(
+        || Ok(PaperModels::default()),
+        |text| parse_models(text, config.exposure),
+    )?;
     let replay = py
-        .detach(move || simulate(&bars, &funding, &signals, config))
+        .detach(move || simulate_with_models(&bars, &funding, &signals, config, models))
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
     let fills: Vec<_> = replay
         .fills
         .iter()
         .map(|fill| {
-            json!({
+            let mut row = json!({
                 "time_ms": fill.time_ms,
                 "direction": fill.direction,
                 "quantity": fill.quantity.to_canonical_string(),
                 "price": fill.price.to_canonical_string(),
                 "fee": fill.fee.to_canonical_string(),
                 "reduce_only": fill.reduce_only,
-            })
+            });
+            if replay.engine_id == MODELED_ENGINE_ID {
+                row["impact_cost"] = json!(fill.impact_cost.to_canonical_string());
+            }
+            row
         })
         .collect();
     let mut result = json!({
-        "engine_id": ENGINE_ID,
+        "engine_id": replay.engine_id,
         "live_eligible": false,
         "equity": replay.equity.iter().map(Dec::to_canonical_string).collect::<Vec<_>>(),
         "fills": fills,
@@ -85,6 +98,66 @@ pub(crate) fn replay_hourly(
             summarize(&replay).map_err(|error| PyValueError::new_err(error.to_string()))?;
     }
     Ok(result.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelDeclaration {
+    volatility_target: Option<VolatilityDeclaration>,
+    impact: Option<ImpactDeclaration>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VolatilityDeclaration {
+    target: String,
+    seed_variance: String,
+    annual_excess_return: String,
+    lambda: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImpactDeclaration {
+    coefficient: String,
+    daily_volatility: String,
+    daily_volume: String,
+}
+
+fn parse_models(text: &str, exposure: Dec) -> PyResult<PaperModels> {
+    let declaration: ModelDeclaration = serde_json::from_str(text)
+        .map_err(|error| PyValueError::new_err(format!("invalid paper models: {error}")))?;
+    if declaration.volatility_target.is_none() && declaration.impact.is_none() {
+        return Err(PyValueError::new_err("declare volatility_target or impact"));
+    }
+    let invalid = |error: NumError| PyValueError::new_err(error.to_string());
+    let volatility_target = declaration
+        .volatility_target
+        .map(|model| {
+            let lambda = model.lambda.as_deref().map(decimal).transpose()?;
+            Ok::<_, PyErr>(VolatilitySizing {
+                target: VolatilityTarget::new(decimal(&model.target)?, exposure, lambda)
+                    .map_err(invalid)?,
+                seed_variance: decimal(&model.seed_variance)?,
+                annual_excess_return: decimal(&model.annual_excess_return)?,
+            })
+        })
+        .transpose()?;
+    let impact = declaration
+        .impact
+        .map(|model| {
+            ImpactModel::new(
+                decimal(&model.coefficient)?,
+                decimal(&model.daily_volatility)?,
+                decimal(&model.daily_volume)?,
+            )
+            .map_err(invalid)
+        })
+        .transpose()?;
+    Ok(PaperModels {
+        volatility_target,
+        impact,
+    })
 }
 
 fn decimal(text: &str) -> PyResult<Dec> {

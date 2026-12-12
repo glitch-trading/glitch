@@ -212,6 +212,7 @@ version = "0.1.0"
 dependencies = [
  "glitch-canon",
  "glitch-num",
+ "glitch-risk",
  "rustix",
  "serde",
  "serde_json",
@@ -255,6 +256,13 @@ version = "0.1.0"
 dependencies = [
  "dec",
  "glitch-engine",
+ "glitch-num",
+]
+
+[[package]]
+name = "glitch-risk"
+version = "0.1.0"
+dependencies = [
  "glitch-num",
 ]
 

@@ -575,6 +575,7 @@ version = "0.1.0"
 dependencies = [
  "glitch-canon",
  "glitch-num",
+ "glitch-risk",
  "rustix",
  "serde",
  "serde_json",
@@ -714,6 +715,7 @@ dependencies = [
  "glitch-num",
  "glitch-polymarket",
  "pyo3",
+ "serde",
  "serde_json",
 ]
 

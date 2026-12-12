@@ -93,3 +93,67 @@ def test_native_replay_rejects_bad_inputs() -> None:
         replay([0, 2], "100")
     with pytest.raises(ValueError, match="invalid decimal"):
         replay([0, 0], "NaN")
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("volatility_target", "seed_variance", "0"),
+        ("volatility_target", "lambda", "1"),
+        ("impact", "daily_volume", "0"),
+        ("impact", "extra", "1"),
+    ],
+)
+def test_hourly_models_reject_invalid_declarations(section: str, field: str, value: str) -> None:
+    models = paper_models()
+    models[section][field] = value
+    with pytest.raises(ValueError):
+        modeled_replay(models)
+
+
+def paper_models() -> dict[str, dict[str, str]]:
+    return {
+        "volatility_target": {"target": "0.01", "seed_variance": "0.000001", "annual_excess_return": "0.1"},
+        "impact": {"coefficient": "1", "daily_volatility": "0.1", "daily_volume": "10"},
+    }
+
+
+def modeled_replay(models: dict[str, dict[str, str]], entry_bar_close: str = "100") -> str:
+    bars = [(i * HOUR, "100", "110", "99", entry_bar_close if i == 1 else "100") for i in range(5)]
+    return replay_hourly(
+        bars,
+        [],
+        [1, -1, -1, -1, 0],
+        initial_cash="100",
+        exposure="0.25",
+        min_notional="1",
+        size_decimals=2,
+        fee_bps="0",
+        slippage_bps="0",
+        credit_funding=True,
+        statistics=True,
+        paper_models_json=json.dumps(models),
+    )
+
+
+def test_hourly_models_charge_entry_reversal_and_terminal_fills() -> None:
+    result = json.loads(modeled_replay(paper_models()))
+    assert result["engine_id"] == "hourly-paper-v2"
+    assert [(fill["direction"], fill["reduce_only"]) for fill in result["fills"]] == [
+        (1, False),
+        (-1, True),
+        (-1, False),
+        (1, True),
+    ]
+    assert [Decimal(fill["quantity"]) for fill in result["fills"]] == [Decimal("0.1")] * 4
+    assert [Decimal(fill["impact_cost"]) for fill in result["fills"]] == [Decimal(1)] * 4
+    assert Decimal(result["equity"][-1]) == Decimal(96)
+    assert list(map(Decimal, result["statistics"]["closed_pnl"])) == [Decimal(-2)] * 2
+
+
+def test_hourly_sizing_uses_only_completed_closes() -> None:
+    baseline = json.loads(modeled_replay(paper_models()))
+    volatile = json.loads(modeled_replay(paper_models(), "110"))
+    assert volatile["fills"][0] == baseline["fills"][0]
+    assert len(volatile["fills"]) == 2
+    assert volatile["skipped_entries"] == 1

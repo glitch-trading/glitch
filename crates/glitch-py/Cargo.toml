@@ -19,6 +19,7 @@ glitch-engine = { version = "0.1.0", path = "../glitch-engine" }
 glitch-num = { version = "0.1.0", path = "../glitch-num" }
 glitch-lab = { version = "0.1.0", path = "../glitch-lab" }
 glitch-polymarket = { version = "0.1.0", path = "../glitch-polymarket" }
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 pyo3 = "=0.30.1"
 
