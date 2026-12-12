@@ -1,5 +1,7 @@
 import json
+from datetime import UTC, datetime
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -84,3 +86,46 @@ def test_reject_archive_from_another_source(archive: tuple[Path, dict[str, Any]]
     path.write_text(json.dumps(dataset | {"network": "testnet"}))
     with pytest.raises(SandboxError, match="identity mismatch"):
         _load(path.parent, selection, 0, 4 * HOUR_MS)
+
+
+def test_spot_loads_across_days_and_rejects_changed_archive(tmp_path: Path) -> None:
+    start = 1_735_689_600_000
+    day_ms = 24 * HOUR_MS
+    for day in (start, start + day_ms):
+        date = datetime.fromtimestamp(day // 1000, UTC).date()
+        stem = f"BTCUSDT-1h-{date}"
+        archive = tmp_path / f"{stem}.json"
+        archive.write_bytes(b'{"schema_version":1}')
+        rows = [
+            {
+                "open_utc_ms": t,
+                "available_utc_ms": t + HOUR_MS,
+                "open": "100",
+                "high": "101",
+                "low": "99",
+                "close": "100",
+            }
+            for t in range(day, day + day_ms, HOUR_MS)
+        ]
+        (tmp_path / f"{stem}.provenance.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "symbol": "BTCUSDT",
+                    "interval": "1h",
+                    "start_utc_ms": day,
+                    "end_utc_ms": day + day_ms,
+                    "source_kind": "archive",
+                    "archive_sha256": sha256(archive.read_bytes()).hexdigest(),
+                    "candles": rows,
+                }
+            )
+        )
+    selection = {"path": ".", "instrument": "BTCUSDT", "spot": True}
+    midnight = start + day_ms
+    bars, funding = _load(tmp_path, selection, midnight - HOUR_MS, midnight + HOUR_MS)
+    assert bars == [(midnight - HOUR_MS, "100", "101", "99", "100"), (midnight, "100", "101", "99", "100")]
+    assert funding == []
+    archive.write_bytes(b"{}")
+    with pytest.raises(SandboxError, match="checksum mismatch"):
+        _load(tmp_path, selection, midnight - HOUR_MS, midnight + HOUR_MS)

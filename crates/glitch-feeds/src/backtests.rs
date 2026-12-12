@@ -113,15 +113,17 @@ impl Request {
 pub(crate) struct Archive {
     pub path: PathBuf,
     pub instrument: String,
+    #[serde(default)]
+    pub spot: bool,
 }
 
 pub(crate) trait ArchiveSelector {
-    fn select(&self, id: &str) -> Result<Option<Archive>>;
+    fn select(&self, request: &Request) -> Result<Option<Archive>>;
 }
 
 impl ArchiveSelector for crate::http::Api {
-    fn select(&self, id: &str) -> Result<Option<Archive>> {
-        Ok(self.registry.0.get(id).and_then(archives::select))
+    fn select(&self, request: &Request) -> Result<Option<Archive>> {
+        archives::select(self, request)
     }
 }
 
@@ -186,7 +188,7 @@ pub fn enqueue(
             "invalid version, UTC range (2 to 512 whole hours), fee or params",
         ));
     }
-    let Some(archive) = selector.select(&request.feed_id)? else {
+    let Some(archive) = selector.select(&request)? else {
         return Ok(error(404, "unknown hourly candle archive"));
     };
     let db = queue.db()?;
@@ -540,6 +542,101 @@ mod tests {
             body.len()
         );
         api.respond(&header, body.as_bytes(), "localhost:8080")
+    }
+
+    #[test]
+    fn synced_spot_feed_lists_only_contiguous_hourly_ranges() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut api = api(Queue::new(Connection::open_in_memory()?)?)?;
+        api.root = root.path().to_owned();
+        let (_, connectors) = send(&api, "GET", "/api/connectors", None, true);
+        let spot = connectors["connectors"]
+            .as_array()
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry["kind"] == "binance_klines")
+            })
+            .ok_or("missing spot connector")?;
+        let id = "user-spot-hourly";
+        assert_eq!(
+            send(
+                &api,
+                "POST",
+                "/api/feeds",
+                Some(json!({
+                    "id": id, "connector": spot["kind"], "instrument": "BTCUSDT",
+                    "interval_minutes": 60, "start": "2025-01-01",
+                    "terms_acceptance": spot["terms_notice"]["version"],
+                })),
+                true
+            )
+            .0,
+            201
+        );
+        let catalog = || send(&api, "GET", "/api/backtests/archives", None, true).1;
+        assert_eq!(catalog()["archives"], json!([]));
+        assert_eq!(
+            send(
+                &api,
+                "POST",
+                &format!("/api/feeds/{id}/sync"),
+                Some(json!({"period": "2025-01-01..2025-01-03"})),
+                true
+            )
+            .0,
+            202
+        );
+        let start = 1_735_689_600_000;
+        let day = 24 * HOUR_MS;
+        assert!(api.run_next_checked(
+            |_| Err(crate::CollectError::InvalidCoinbaseRequest),
+            |unit, _, _| match unit.period() {
+                "2025-01-02" => Err("fixture gap".into()),
+                "2025-01-03" => Ok(vec![glitch_collect::binance::CandleWindow {
+                    from_rest: false,
+                    start_ms: u64::try_from(start + 2 * day)?,
+                    end_ms: u64::try_from(start + 3 * day)?,
+                    retrieved_at_ms: u64::try_from(start + 3 * day)?,
+                    source_rtt_ms: 0,
+                }]),
+                _ => Err("unexpected collection day".into()),
+            },
+            crate::Remote::unavailable("fixture is offline"),
+            || Ok(()),
+        )?);
+        assert_eq!(catalog()["archives"][0]["id"], id);
+        assert_eq!(
+            catalog()["archives"][0]["ranges"],
+            json!([[start + 2 * day, start + 3 * day]])
+        );
+        let (_, strategy) = send(
+            &api,
+            "POST",
+            "/api/strategies",
+            Some(json!({"name": "Spot replay", "source": "# fixture"})),
+            true,
+        );
+        let path = format!(
+            "/api/strategies/{}/backtests",
+            strategy["id"].as_str().ok_or("missing strategy")?
+        );
+        let run = |start, end| {
+            send(
+                &api,
+                "POST",
+                &path,
+                Some(json!({
+                    "version": strategy["version"], "feed_id": id, "start": start, "end": end,
+                    "fee_bps": 4.5, "params": null,
+                })),
+                true,
+            )
+            .0
+        };
+        assert_eq!(run(start + day, start + 3 * day), 404);
+        assert_eq!(run(start + 2 * day, start + 3 * day), 202);
+        Ok(())
     }
 
     #[test]

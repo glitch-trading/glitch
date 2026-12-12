@@ -306,12 +306,29 @@ else:
     assert detail["last_bucket_end"] is None and detail["data_age_seconds"] is None, detail
     assert coverage["covered"] == [], coverage["covered"]
     ok(f"offline sync failed loudly ({job['error'][:70]}...) and covered no buckets")
-assert live("/api/backtests/archives") == {"archives": []}
-request(f"/api/strategies/{draft['id']}/backtests", 404, {
+backtest_path = f"/api/strategies/{draft['id']}/backtests"
+trial = {
     "version": draft["version"], "feed_id": feed_id, "start": 1735689600000,
     "end": 1735862400000, "fee_bps": 4.5, "params": None,
-}, **proxy)
-ok("the backtest catalog stays empty and a backtest on a non-catalog feed answers 404")
+}
+archives = live("/api/backtests/archives")["archives"]
+if network:
+    archive, = archives
+    assert archive["id"] == feed_id and archive["ranges"] == [[1735689600000, 1735948800000]], archives
+    request(backtest_path, 404, trial | {"end": 1735952400000}, **proxy)
+    run_id = json.loads(request(backtest_path, 202, trial, **proxy))["backtest_id"]
+    deadline = time.monotonic() + 150
+    while True:
+        run = live(f"/api/backtests/{run_id}")
+        if run["state"] not in {"queued", "running"} or time.monotonic() >= deadline:
+            break
+        time.sleep(0.5)
+    assert run["state"] == "done" and len(run["equity"]) == 49 and run["data_sha256"], run
+    ok("synced spot feed appears in the backtest catalog and completes a 48-hour API backtest")
+else:
+    assert archives == []
+    request(backtest_path, 404, trial, **proxy)
+    ok("failed sync adds no backtest archive and a backtest on the unsynced feed answers 404")
 
 lab = {"service": "lab", "host": "lab.test", "credential": lab_token}
 assert 'id="root"' in request("/studies", 200, **lab)
