@@ -1,0 +1,63 @@
+name: Feeds integration
+
+"on":
+  pull_request:
+    paths:
+      - ".github/workflows/feeds-smoke.yml"
+      - "Cargo.*"
+      - "rust-toolchain.toml"
+      - "compose.yaml"
+      - "config/**"
+      - "crates/**"
+      - "deploy/feeds*"
+      - "deploy/lab-entrypoint.sh"
+      - "deploy/proxy.compose.yaml"
+      - "deploy/smoke-proxy.*"
+      - "deploy/smoke-feeds.*"
+      - "python/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/feeds-smoke.yml"
+      - "Cargo.*"
+      - "rust-toolchain.toml"
+      - "compose.yaml"
+      - "config/**"
+      - "crates/**"
+      - "deploy/feeds*"
+      - "deploy/lab-entrypoint.sh"
+      - "deploy/proxy.compose.yaml"
+      - "deploy/smoke-proxy.*"
+      - "deploy/smoke-feeds.*"
+      - "python/**"
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  feeds-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: glitch-trading/glitch-web
+          ref: ${{ github.event_name == 'schedule' && 'refs/heads/main' || '8d21fd687a65cf43d983ed11a2aff29977800a8e' }}
+          path: .smoke-web
+          persist-credentials: false
+      - name: Record the revision pair
+        run: |
+          echo "Core $(git rev-parse HEAD)"
+          echo "Web $(git -C .smoke-web rev-parse HEAD)"
+          mkdir "$RUNNER_TEMP/glitch-web"
+          git -C .smoke-web archive HEAD | tar -x -C "$RUNNER_TEMP/glitch-web"
+          echo "GLITCH_WEB_DIR=$RUNNER_TEMP/glitch-web" >> "$GITHUB_ENV"
+      - name: Run the offline browser smoke
+        run: bash deploy/smoke-feeds.sh
