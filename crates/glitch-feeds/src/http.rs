@@ -1226,6 +1226,20 @@ fn dispatch(
     let path = header.target.split('?').next().unwrap_or_default();
     if header.method == "GET"
         && body.is_empty()
+        && let Some(destination) = legacy_guide_path(path)
+        && header
+            .target
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'#' | b'\\'))
+    {
+        let query = &header.target[path.len()..];
+        return write!(
+            output,
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://docs.glitch.trading{destination}{query}\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
+    if header.method == "GET"
+        && body.is_empty()
         && let Some(file) = bundle.and_then(|bundle| bundle.get(path))
     {
         let clean = path.trim_end_matches('/');
@@ -1241,6 +1255,25 @@ fn dispatch(
         return file.write_response(output);
     }
     reply(output, api.route(header, body))
+}
+
+fn legacy_guide_path(path: &str) -> Option<&str> {
+    if matches!(path, "/docs" | "/docs/") {
+        return Some("/");
+    }
+    let destination = path.strip_prefix("/docs")?.strip_prefix('/')?;
+    let valid = destination
+        .strip_suffix('/')
+        .unwrap_or(destination)
+        .split('/')
+        .all(|segment| {
+            !segment.is_empty()
+                && !matches!(segment, "." | "..")
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        });
+    valid.then_some(&path["/docs".len()..])
 }
 
 fn reply(mut output: impl Write, (code, body): Response) -> io::Result<()> {
@@ -1897,6 +1930,30 @@ mod serving_tests {
             let response = request(old, "glitch.droak.sh")?;
             assert!(response.starts_with("HTTP/1.1 308"));
             assert!(response.contains(&format!("Location: {destination}\r\n")));
+        }
+        for (old, destination) in [
+            ("/docs", "/"),
+            ("/docs/", "/"),
+            ("/docs?source=bookmark", "/?source=bookmark"),
+            (
+                "/docs/reference/operator-cli.html",
+                "/reference/operator-cli.html",
+            ),
+            ("/docs/search.json?version=1", "/search.json?version=1"),
+            ("/docs/llms.txt", "/llms.txt"),
+        ] {
+            let response = request(old, "glitch.droak.sh")?;
+            assert!(response.starts_with("HTTP/1.1 307"), "{old}: {response}");
+            assert!(response.contains(&format!(
+                "Location: https://docs.glitch.trading{destination}\r\n"
+            )));
+        }
+        for target in [
+            "/docs-other",
+            "/docs//example.net",
+            "/docs/%2e%2e/search.json",
+        ] {
+            assert!(request(target, "glitch.droak.sh")?.starts_with("HTTP/1.1 404"));
         }
         let asset = request("/assets/app-B4A1Cd23.js", "glitch.droak.sh")?;
         assert!(asset.contains("Content-Type: text/javascript"));
