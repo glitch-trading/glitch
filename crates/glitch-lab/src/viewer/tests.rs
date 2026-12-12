@@ -377,6 +377,33 @@ fn paper_diagnostics_preserve_order_markers_and_exact_drawdowns() {
 
 #[test]
 fn completed_registry_outcome_renders_without_the_dataset_files() {
+    use glitch_stats::{adaptive_scoring, scoring};
+
+    let scoring = scoring::evaluate(
+        &serde_json::from_value(json!({
+            "label_source": "synthetic", "base_rate": 0.5,
+            "base_rate_known_at_ms": 0, "bins": 2
+        }))
+        .unwrap(),
+        &serde_json::from_value(json!({
+            "label_source": "synthetic",
+            "rows": [
+                {"label_source": "synthetic", "forecast_at_ms": 10, "settles_at_ms": 13,
+                 "outcome": false, "model": 0.25},
+                {"label_source": "synthetic", "forecast_at_ms": 14, "settles_at_ms": 18,
+                 "outcome": true, "model": 0.75}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let report = serde_json::to_value(adaptive_scoring::Report {
+        cutoff_ms: 20,
+        unresolved: 0,
+        released_at_or_after_cutoff: 0,
+        scoring,
+    })
+    .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("registry.sqlite");
     let source = dir.path().join("source");
@@ -390,7 +417,7 @@ fn completed_registry_outcome_renders_without_the_dataset_files() {
     let mut catalog = crate::DatasetCatalog::default();
     catalog.register(dataset, &source, &source).unwrap();
     let cell = Cell {
-        id: "Solana fixture".into(),
+        id: "Solana <fixture>".into(),
         dataset: catalog.get("solana-fixture").unwrap().clone(),
         config: json!({}),
     };
@@ -403,10 +430,13 @@ fn completed_registry_outcome_renders_without_the_dataset_files() {
         &catalog,
         &[("solana-fixture".into(), (source.clone(), source.clone()))].into(),
         |_| Outcome::Completed {
-            metrics: [(
-                "equity_usdc".into(),
-                json!([{"time_ms": 10, "value": "100"}]),
-            )]
+            metrics: [
+                (
+                    "equity_usdc".into(),
+                    json!([{"time_ms": 10, "value": "100"}]),
+                ),
+                ("synthetic_adaptive_v1".into(), report.clone()),
+            ]
             .into(),
         },
     )
@@ -414,9 +444,22 @@ fn completed_registry_outcome_renders_without_the_dataset_files() {
     drop(registry);
     fs::remove_file(source).unwrap();
 
-    let body = api_json(
-        &Viewer::open(&db, Some(HASH), None).unwrap(),
-        &format!("runs/{id}"),
+    let viewer = Viewer::open(&db, Some(HASH), None).unwrap();
+    let body = api_json(&viewer, &format!("runs/{id}"));
+    let route = format!("/api/lab/calibration/{id}");
+    let calibration = response(&viewer, "GET", &route, HOST);
+    assert!(calibration.starts_with("HTTP/1.1 200"));
+    assert!(calibration.contains("Solana &lt;fixture&gt;"));
+    assert!(
+        calibration.contains(r#"<tr><th scope="row">0</th><td>1</td><td>0.25</td><td>0</td></tr>"#)
+    );
+    assert!(
+        calibration.contains(r#"<tr><th scope="row">1</th><td>1</td><td>0.75</td><td>1</td></tr>"#)
+    );
+    let (headers, _) = calibration.split_once("\r\n\r\n").unwrap();
+    assert_eq!(
+        response(&viewer, "HEAD", &route, HOST),
+        format!("{headers}\r\n\r\n")
     );
     assert_eq!(
         body.pointer("/summary/evidence"),
@@ -814,8 +857,8 @@ fn registered_pre_twap_provenance_appears_in_run_view() {
     let run_path = format!("/api/lab/calibration/{id}");
     let calibration = response(&viewer, "GET", &run_path, HOST);
     assert!(calibration.starts_with("HTTP/1.1 200"));
-    assert!(calibration.contains("not computed"));
-    assert!(!calibration.contains("<svg"));
+    assert!(calibration.contains("Calibration report unavailable."));
+    assert!(!calibration.contains("<table"));
     for route in [
         "/api/lab/calibration/0",
         "/api/lab/calibration/01",

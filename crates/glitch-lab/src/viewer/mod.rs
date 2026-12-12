@@ -1,4 +1,5 @@
 mod api;
+mod calibration;
 mod coverage;
 mod funnel;
 mod http;
@@ -126,6 +127,7 @@ pub struct Viewer {
     web: Option<WebBundle>,
     api: BTreeMap<String, String>,
     coverage_html: String,
+    calibration_tables: BTreeMap<String, String>,
 }
 
 impl Viewer {
@@ -151,6 +153,7 @@ impl Viewer {
         let events = registry.records(Table::RunEvents)?;
         let datasets = Catalog::new(&registry).entries()?;
         let mut api = BTreeMap::new();
+        let mut calibration_tables = BTreeMap::new();
         let trial_records = registry.records(Table::LedgerEntries)?;
         let trial_entries = crate::evidence::trials::all_entries(&trial_records)?;
         let dashboard_outcomes = crate::evidence::dashboard::terminal_outcomes(&trial_entries);
@@ -196,6 +199,10 @@ impl Viewer {
                 continue;
             };
             let outcomes = read_outcomes(&row, &declaration, &events)?;
+            let tables = calibration::tables(&declaration.cells, &outcomes)?;
+            if !tables.is_empty() {
+                calibration_tables.insert(row.id.to_string(), tables);
+            }
             let stale = declaration.is_stale(current_code_hash);
             let mut archives = declaration
                 .cells
@@ -321,6 +328,7 @@ impl Viewer {
         }
         Ok(Self {
             web: None,
+            calibration_tables,
             api,
             coverage_html: coverage::page(datasets.values())?,
         })

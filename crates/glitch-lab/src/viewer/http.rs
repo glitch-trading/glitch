@@ -154,11 +154,13 @@ impl Viewer {
         }
         if let Some(id) = report.strip_prefix("/calibration/") {
             if run_id(id) && self.api.contains_key(&format!("runs/{id}")) {
+                let tables = self
+                    .calibration_tables
+                    .get(id)
+                    .map_or("<p>Calibration report unavailable.</p>", String::as_str);
                 return response.html(&super::standalone_report(
                     "Calibration",
-                    &format!(
-                        r#"<p><a href="/strategies/lab/{id}">Run {id}</a></p><p>Calibration report: not computed.</p>"#
-                    ),
+                    &format!(r#"<p><a href="/strategies/lab/{id}">Run {id}</a></p>{tables}"#),
                 ));
             }
             return response.error("404 Not Found", "", "Run not found");

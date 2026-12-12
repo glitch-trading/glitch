@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{Cell, CellInput, DatasetFiles, DatasetRecord, Outcome, StudyError, run_new_study};
 
+pub(crate) const SYNTHETIC_REPORT_KEY: &str = "synthetic_adaptive_v1";
+
+pub(crate) const ARCHIVED_REPORT_KEY: &str = "archived_adaptive_v1";
+
 pub struct StudyInput<'a> {
     pub registry_path: &'a Path,
     pub declared_at_ms: i64,
@@ -64,7 +68,7 @@ where
             scoring,
             parameters,
         },
-        "synthetic_adaptive_v1",
+        SYNTHETIC_REPORT_KEY,
         |cell| {
             let config: CellConfig<P> = serde_json::from_value(cell.cell.config.clone())
                 .map_err(|error| error.to_string())?;
@@ -102,7 +106,7 @@ where
             scoring,
             parameters,
         },
-        "archived_adaptive_v1",
+        ARCHIVED_REPORT_KEY,
         |cell| {
             let config: ArchivedCellConfig<P> = serde_json::from_value(cell.cell.config.clone())
                 .map_err(|error| error.to_string())?;
