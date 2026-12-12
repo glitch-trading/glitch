@@ -9,6 +9,36 @@ glitch is crypto-first. Market data and research include RWAs on crypto venues, 
 See the [contributor guide](https://github.com/glitch-trading/glitch-docs/blob/main/guide/contributing/index.md) for the repository
 map, setup and verification commands, review flow, and change checklists.
 
+## Historical replay
+
+The retired probes and completed prototypes have no callers in the active Core gate. Use the pinned
+[hardening tools](https://github.com/glitch-trading/glitch-core/tree/81747f074f3b44630d6cd17af431f955656fde26/tools/hardening)
+and [spike sources and results](https://github.com/glitch-trading/glitch-core/tree/81747f074f3b44630d6cd17af431f955656fde26/tools/spikes).
+
+| Archive | Evidence and replay recipes |
+| --- | --- |
+| Retired product, container, and documentation probes | [Hardening census](https://github.com/glitch-trading/glitch-core/blob/fc8d8cb10dad45334707401ee9241c6a9ea6d1a1/docs/hardening-census.md) |
+| Historical parity, sizing, backtest, spot dust, and tick-gap cases | [Hardening ledger](https://github.com/glitch-trading/glitch-core/blob/fc8d8cb10dad45334707401ee9241c6a9ea6d1a1/docs/hardening-ledger.md) and [legacy tests and lock](https://github.com/glitch-trading/glitch-core/tree/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864) |
+| Decimal and binding prototypes | [Decimal ADR](https://github.com/glitch-trading/glitch-core/blob/fc8d8cb10dad45334707401ee9241c6a9ea6d1a1/docs/adr/spikes/decimal.md) and [bindings ADR](https://github.com/glitch-trading/glitch-core/blob/fc8d8cb10dad45334707401ee9241c6a9ea6d1a1/docs/adr/spikes/bindings.md) |
+| Append-only hardening baselines | [Baseline records](https://github.com/glitch-trading/glitch-core/tree/fc8d8cb10dad45334707401ee9241c6a9ea6d1a1/docs/hardening-baselines) |
+
+Run the linked recipes in a detached worktree at the evidence revision so their relative paths resolve.
+
+```sh
+git worktree add --detach ../glitch-hardening fc8d8cb10dad45334707401ee9241c6a9ea6d1a1
+```
+
+For legacy reconstructions, extract the named `tools/tests/legacy_*_test.py` from the legacy test pin
+and use the ledger's `python-final` inputs. Apply mutations only to temporary exports.
+Use the pinned tools and spike sources above to retrieve the exact files removed from the active checkout.
+
+Current coverage includes [hourly paper accounting](crates/glitch-engine/tests/hourly_paper.rs),
+[spot dust exclusion](crates/glitch-engine/tests/inventory.rs), [paper sizing](crates/glitch-risk/tests/paper_sizing.rs),
+and [tick archive gaps](crates/glitch-collect/tests/tick_archive.rs). The historical tick summary's
+receipt and source gap counters belong to the Python report format. The [workspace boundary test](tools/boundary/dependencies_test.py)
+checks parity isolation. Run `just parity-verify` for the standalone crate and `just verify-binding-wheel` for the installed wheel.
+The [SMT models](tools/hardening/proofs) remain in the checkout for the architecture guide.
+
 ## Workflow
 
 1. Preserve existing user changes.
