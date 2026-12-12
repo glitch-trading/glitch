@@ -2,6 +2,7 @@ pub mod cost_ledger;
 pub mod fill_ledger;
 pub mod pit;
 mod records;
+mod replay;
 
 use glitch_canon::{DecimalString, Strict, sha256_hex};
 use glitch_polymarket::{Decimal, Level, Market, MarketSpec};
@@ -20,6 +21,7 @@ pub enum Error {
     Io(io::Error),
     Json(serde_json::Error),
     Market(glitch_polymarket::Error),
+    Replay(glitch_engine::contract::EngineError),
     Invalid(&'static str),
     Unavailable(&'static str),
     Integrity(&'static str),
@@ -30,6 +32,7 @@ impl std::fmt::Display for Error {
         match self {
             Self::Io(error) => write!(formatter, "archive I/O: {error}"),
             Self::Json(error) => write!(formatter, "archive JSON: {error}"),
+            Self::Replay(error) => write!(formatter, "archive replay: {error}"),
             Self::Market(error) => write!(formatter, "archive market: {error}"),
             Self::Unavailable(reason) => write!(formatter, "unavailable: {reason}"),
             Self::Invalid(reason) => write!(formatter, "invalid archive: {reason}"),

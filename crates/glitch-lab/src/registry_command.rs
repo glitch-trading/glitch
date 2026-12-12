@@ -29,6 +29,7 @@ const USAGES: &[(&str, &str)] = &[
         "link-strategy",
         "glitch-lab link-strategy RECORD_ID --kind run|ledger|inspection --strategy STRATEGY_ID [--home PATH] [--json]",
     ),
+    ("replay-binary-book", crate::binary_replay::USAGE),
     ("verify", "glitch-lab verify [--home PATH] [--json]"),
 ];
 
@@ -40,6 +41,9 @@ pub fn dispatch(command: &str, args: &[String]) -> Option<Result<String, Box<dyn
     let (_, usage) = USAGES.iter().find(|(name, _)| *name == command)?;
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         return Some(Ok(format!("Usage: {usage}\n")));
+    }
+    if command == "replay-binary-book" {
+        return Some(crate::binary_replay::command(args));
     }
     Some(run(command, args, usage))
 }

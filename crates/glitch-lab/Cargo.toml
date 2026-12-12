@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glitch-polymarket = { version = "0.1.0", path = "../glitch-polymarket" }
 flate2 = "1.1"
 glitch-web = { version = "0.1.0", path = "../glitch-web" }
 glitch-canon = { version = "0.1.0", path = "../glitch-canon" }

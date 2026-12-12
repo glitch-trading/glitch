@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glitch-engine = { version = "0.1.0", path = "../glitch-engine" }
 base64 = "0.23.1"
 bigdecimal = "0.4.11"
 serde = { version = "1.0", features = ["derive"] }

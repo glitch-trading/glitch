@@ -29,6 +29,28 @@ fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
     if args
         .peek()
+        .is_some_and(|command| command == "replay-binary-book")
+    {
+        let options: Result<Vec<_>, _> = args.skip(1).map(|arg| arg.into_string()).collect();
+        let result = options
+            .map_err(|_| "replay arguments must be UTF-8".into())
+            .and_then(|options| {
+                glitch_lab::registry_command::dispatch("replay-binary-book", &options)
+                    .ok_or("missing replay command")?
+            });
+        return match result {
+            Ok(output) => {
+                print!("{output}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args
+        .peek()
         .is_some_and(|command| command == "export-snapshot")
     {
         let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();

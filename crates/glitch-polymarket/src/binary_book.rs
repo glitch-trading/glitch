@@ -29,6 +29,11 @@ pub enum EventData {
         price: Decimal,
         shares: Decimal,
     },
+    Redemption {
+        rule_hash: String,
+        winner: Side,
+        resolution_ms: u64,
+    },
     Settlement {
         rule_hash: String,
         value: Decimal,
@@ -150,6 +155,19 @@ fn check_inputs(
                     Level::new(*price, *shares)?,
                 )?;
             }
+            EventData::Redemption {
+                rule_hash,
+                winner: side,
+                resolution_ms,
+            } => {
+                if !(spec.end_ms..=time).contains(resolution_ms)
+                    || *rule_hash != spec.rule_hash
+                    || winner.is_some()
+                {
+                    return Err(Error::Settlement);
+                }
+                winner = Some(*side);
+            }
             EventData::Settlement { rule_hash, value } => {
                 if time < spec.end_ms || *rule_hash != spec.rule_hash || winner.is_some() {
                     return Err(Error::Settlement);
@@ -238,7 +256,7 @@ impl Scenario<'_> {
                     }
                 }
             }
-            EventData::Settlement { .. } => {}
+            EventData::Settlement { .. } | EventData::Redemption { .. } => {}
         }
         Ok(())
     }

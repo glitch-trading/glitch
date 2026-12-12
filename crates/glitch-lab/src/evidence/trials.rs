@@ -86,6 +86,9 @@ pub(crate) enum Event {
         attempt: u32,
         outcome: GuardOutcome,
     },
+    BinaryReplayRecorded {
+        report_sha256: String,
+    },
     Complete,
 }
 
@@ -451,7 +454,8 @@ pub(super) fn trial_count(entries: &[Entry]) -> Result<u32, glitch_store::Error>
             Event::Gated { .. } if !started.contains(&entry.declaration_sha256) => 1,
             Event::Recorded { .. }
             | Event::DashboardStarted { .. }
-            | Event::GuardAttemptStarted { .. } => 1,
+            | Event::GuardAttemptStarted { .. }
+            | Event::BinaryReplayRecorded { .. } => 1,
             _ => 0,
         };
         count = count

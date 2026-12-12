@@ -68,6 +68,10 @@ impl FixtureFeed {
         })
     }
 
+    pub fn regime(&self) -> &str {
+        &self.regime
+    }
+
     pub fn market(&self) -> &Market {
         &self.market
     }
@@ -256,12 +260,21 @@ fn ledger(
         .end_ms
         .checked_add(feed.redemption_lag_ms)
         .ok_or(EngineError::Invalid("invalid fixture redemption lag"))?;
-    let outcome_receipt = feed.events.iter().find_map(|event| {
-        matches!(event.data, EventData::Settlement { .. }).then_some(event.received_ms)
-    });
-    let release = outcome_receipt
-        .map(|receipt| receipt.max(earliest_release))
-        .filter(|time| *time <= feed.end_ms);
+    let redemption = feed
+        .events
+        .iter()
+        .find_map(|event| match event.data {
+            EventData::Settlement { .. } => Some(EventTime {
+                effective_ms: event.received_ms.max(earliest_release),
+                ..at(event.received_ms)
+            }),
+            EventData::Redemption { resolution_ms, .. } => Some(EventTime {
+                source_ms: resolution_ms,
+                ..at(event.received_ms)
+            }),
+            _ => None,
+        })
+        .filter(|time| time.effective_ms <= feed.end_ms);
 
     for row in trial.rows {
         let Order::Taker { side, shares, .. } = row.order else {
@@ -322,14 +335,9 @@ fn ledger(
             effective_ms: row.decision_ms,
             equity: marked,
         });
-        if let (Some(release), Some(entitlement), Some(receipt)) =
-            (release, row.entitlement, outcome_receipt)
-        {
+        if let (Some(time), Some(entitlement)) = (redemption, row.entitlement) {
             settlements.push(Settlement {
-                time: EventTime {
-                    effective_ms: release,
-                    ..at(receipt)
-                },
+                time,
                 instrument: instrument.into(),
                 quantity,
                 pnl: amount(entitlement)?.checked_sub(&basis)?,

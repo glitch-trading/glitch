@@ -1,3 +1,4 @@
+mod binary_replay;
 use glitch_canon::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
