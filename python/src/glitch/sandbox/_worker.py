@@ -90,6 +90,25 @@ def _restrict_filesystem(seccomp: ctypes.CDLL) -> None:
         os.close(ruleset)
 
 
+def _allowed_syscalls(machine: str) -> list[bytes]:
+    common = b"""
+        read write readv writev close lseek pread64 pwrite64
+        fstat newfstatat statx getdents64 openat faccessat faccessat2
+        readlinkat getcwd chdir fchdir
+        dup dup3
+        mmap munmap mprotect mremap madvise brk
+        clock_gettime clock_getres clock_nanosleep nanosleep gettimeofday
+        futex rt_sigaction rt_sigprocmask rt_sigreturn sigaltstack restart_syscall
+        getrandom getpid gettid getppid getuid geteuid getgid getegid uname
+        exit exit_group
+    """.split()
+    if machine == "x86_64":
+        return common + b"stat lstat access readlink dup2".split()
+    if machine == "aarch64":
+        return common
+    raise RuntimeError(f"Unsupported sandbox architecture: {machine}")
+
+
 def _restrict() -> None:
     for kind, limit in (
         (resource.RLIMIT_CPU, 2),
@@ -124,20 +143,10 @@ def _restrict() -> None:
         raise RuntimeError("Could not initialize sandbox syscall filter")
     try:
         allow = SCMP_ACT_ALLOW
-        for name in b"""
-            read write readv writev close lseek pread64 pwrite64
-            fstat newfstatat statx stat lstat getdents64 openat access faccessat faccessat2
-            readlink readlinkat getcwd chdir fchdir
-            dup dup2 dup3
-            mmap munmap mprotect mremap madvise brk
-            clock_gettime clock_getres clock_nanosleep nanosleep gettimeofday
-            futex rt_sigaction rt_sigprocmask rt_sigreturn sigaltstack restart_syscall
-            getrandom getpid gettid getppid getuid geteuid getgid getegid uname
-            exit exit_group
-        """.split():
+        for name in _allowed_syscalls(os.uname().machine):
             number = int(seccomp.seccomp_syscall_resolve_name(name))
             if number < 0 or seccomp.seccomp_rule_add(context, allow, number, 0):
-                raise RuntimeError("Could not configure sandbox syscall filter")
+                raise RuntimeError(f"Could not configure sandbox syscall filter for {name.decode()}")
         # Descriptor queries are enough for the worker. Mutating commands can
         # register async signals for the parent via the shared pipe.
         number = seccomp.seccomp_syscall_resolve_name(b"fcntl")
