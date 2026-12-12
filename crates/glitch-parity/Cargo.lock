@@ -201,6 +201,7 @@ dependencies = [
  "base64",
  "bigdecimal",
  "glitch-canon",
+ "glitch-engine",
  "glitch-polymarket",
  "serde",
  "serde_json",
